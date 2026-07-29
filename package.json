@@ -1,0 +1,18 @@
+{
+  "name": "neomonitor-pro",
+  "version": "3.0.0",
+  "private": true,
+  "description": "Monitor neonatal remoto para simulación con FC, SpO2, cronómetro, QR y sonido.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "qrcode": "^1.5.4",
+    "socket.io": "^4.8.1"
+  }
+}

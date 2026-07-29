@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Monitor | NeoMonitor Pro</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="sound-overlay" id="soundOverlay">
+  <div class="sound-card">
+    <h2>Activar sonido</h2>
+    <p>El navegador requiere una interacción antes de reproducir el pulso. Pulsa el botón una vez.</p>
+    <button class="btn primary" id="enableSound">Activar sonido</button>
+    <button class="btn" id="continueSilent" style="margin-left:8px">Continuar sin sonido</button>
+  </div>
+</div>
+
+<main class="monitor">
+  <section class="wave-panel">
+    <div class="wave-label" style="color:var(--green)">ECG</div>
+    <canvas id="ecgCanvas"></canvas>
+  </section>
+  <section class="wave-panel">
+    <div class="wave-label" style="color:var(--cyan)">PLETH</div>
+    <canvas id="plethCanvas"></canvas>
+  </section>
+
+  <aside class="vitals">
+    <div class="vital hr">
+      <div class="label">FC</div>
+      <div class="value" id="hrValue">--</div>
+      <div class="unit">lpm</div>
+    </div>
+    <div class="vital spo2">
+      <div class="label">SpO₂</div>
+      <div class="value" id="spo2Value">--</div>
+      <div class="unit">%</div>
+    </div>
+  </aside>
+
+  <footer class="monitor-footer">
+    <div>NeoMonitor Pro <span id="connectionStatus" style="color:var(--muted)">Conectando…</span></div>
+    <div class="monitor-timer" id="timer">00:00.0</div>
+  </footer>
+</main>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const params=new URLSearchParams(location.search);
+const code=params.get("code")||"";
+const socket=io();
+let state=null;
+let audioContext=null;
+let soundEnabled=false;
+let nextBeatAt=0;
+
+function formatTimer(ms){
+  const tenths=Math.floor(ms/100)%10;
+  const totalSeconds=Math.floor(ms/1000);
+  const minutes=Math.floor(totalSeconds/60);
+  const seconds=totalSeconds%60;
+  return `${String(minutes).padStart(2,"0")}:${String(seconds).padStart(2,"0")}.${tenths}`;
+}
+
+function currentElapsed(){
+  if(!state)return 0;
+  const timer=state.timer;
+  return timer.elapsedMs+(timer.running&&timer.startedAt?Date.now()-timer.startedAt:0);
+}
+
+function render(next){
+  state=next;
+  document.getElementById("hrValue").textContent=state.hr;
+  document.getElementById("spo2Value").textContent=state.spo2;
+}
+
+socket.emit("join-session",{code,role:"monitor"},response=>{
+  if(!response.ok){
+    alert(response.error);
+    location.href="/";
+    return;
+  }
+  render(response.state);
+  document.getElementById("connectionStatus").textContent=`• sesión ${code}`;
+});
+
+socket.on("state-update",render);
+socket.on("connect",()=>{
+  document.getElementById("connectionStatus").textContent=`• sesión ${code}`;
+});
+socket.on("disconnect",()=>{
+  document.getElementById("connectionStatus").textContent="• reconectando…";
+});
+
+document.getElementById("enableSound").addEventListener("click",async()=>{
+  audioContext=audioContext||new (window.AudioContext||window.webkitAudioContext)();
+  await audioContext.resume();
+  soundEnabled=true;
+  nextBeatAt=0;
+  document.getElementById("soundOverlay").style.display="none";
+});
+document.getElementById("continueSilent").addEventListener("click",()=>{
+  document.getElementById("soundOverlay").style.display="none";
+});
+
+function beep(){
+  if(!audioContext||!soundEnabled||!state||state.hr<=0)return;
+  const oscillator=audioContext.createOscillator();
+  const gain=audioContext.createGain();
+  oscillator.type="sine";
+  oscillator.frequency.setValueAtTime(920,audioContext.currentTime);
+  gain.gain.setValueAtTime(0.0001,audioContext.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.13,audioContext.currentTime+0.006);
+  gain.gain.exponentialRampToValueAtTime(0.0001,audioContext.currentTime+0.07);
+  oscillator.connect(gain).connect(audioContext.destination);
+  oscillator.start();
+  oscillator.stop(audioContext.currentTime+0.08);
+}
+
+function soundLoop(now){
+  if(soundEnabled&&state&&state.hr>0){
+    const interval=60000/state.hr;
+    if(!nextBeatAt)nextBeatAt=now;
+    if(now>=nextBeatAt){
+      beep();
+      nextBeatAt=now+interval;
+    }
+  }
+  requestAnimationFrame(soundLoop);
+}
+requestAnimationFrame(soundLoop);
+
+function prepareCanvas(canvas){
+  const ratio=window.devicePixelRatio||1;
+  const rect=canvas.getBoundingClientRect();
+  canvas.width=Math.max(1,Math.floor(rect.width*ratio));
+  canvas.height=Math.max(1,Math.floor(rect.height*ratio));
+  const ctx=canvas.getContext("2d");
+  ctx.setTransform(ratio,0,0,ratio,0,0);
+  return {ctx,width:rect.width,height:rect.height};
+}
+
+function ecgWave(phase){
+  const x=phase%1;
+  if(x<0.08)return 0.08*Math.sin((x/0.08)*Math.PI);
+  if(x<0.16)return -0.14*Math.sin(((x-0.08)/0.08)*Math.PI);
+  if(x<0.20)return 0.95*Math.sin(((x-0.16)/0.04)*Math.PI);
+  if(x<0.25)return -0.28*Math.sin(((x-0.20)/0.05)*Math.PI);
+  if(x<0.44)return 0.22*Math.sin(((x-0.25)/0.19)*Math.PI);
+  return 0;
+}
+
+function plethWave(phase){
+  const x=phase%1;
+  if(x<0.18)return Math.pow(x/0.18,2);
+  if(x<0.42)return 1-(x-0.18)/0.24*0.35;
+  if(x<0.54)return 0.65+0.12*Math.sin(((x-0.42)/0.12)*Math.PI*2);
+  return Math.max(0,(1-(x-0.54)/0.46)*0.65);
+}
+
+let start=performance.now();
+function draw(){
+  const hr=Math.max(1,state?.hr||120);
+  const elapsed=(performance.now()-start)/1000;
+  const cycle=60/hr;
+
+  [
+    {canvas:document.getElementById("ecgCanvas"),color:"#42f59e",wave:ecgWave,scale:.34},
+    {canvas:document.getElementById("plethCanvas"),color:"#55d8ff",wave:plethWave,scale:.42}
+  ].forEach(item=>{
+    const {ctx,width,height}=prepareCanvas(item.canvas);
+    ctx.clearRect(0,0,width,height);
+    ctx.strokeStyle=item.color;
+    ctx.lineWidth=2.2;
+    ctx.beginPath();
+
+    for(let x=0;x<width;x+=2){
+      const lookback=(width-x)/115;
+      const phase=((elapsed-lookback)/cycle);
+      const value=item.wave(phase);
+      const y=height*0.56-value*height*item.scale;
+      if(x===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+    }
+    ctx.stroke();
+  });
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+setInterval(()=>{
+  document.getElementById("timer").textContent=formatTimer(currentElapsed());
+},100);
+</script>
+</body>
+</html>

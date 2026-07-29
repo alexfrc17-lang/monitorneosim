@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>NeoMonitor Pro</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="shell">
+    <section class="panel home-card">
+      <div class="brand">NeoMonitor Pro</div>
+      <p>Monitor neonatal remoto para simulación clínica. Crea una sesión como instructor o introduce el código para abrir el monitor.</p>
+
+      <div class="actions" style="justify-content:center">
+        <button class="btn primary" id="createSession">Crear sesión</button>
+      </div>
+
+      <div class="join-row">
+        <input id="sessionCode" inputmode="numeric" maxlength="6" placeholder="CÓDIGO">
+        <button class="btn cyan" id="joinMonitor">Abrir monitor</button>
+      </div>
+
+      <p id="message"></p>
+    </section>
+  </main>
+
+<script>
+const message=document.getElementById("message");
+const codeInput=document.getElementById("sessionCode");
+
+codeInput.addEventListener("input",()=>{
+  codeInput.value=codeInput.value.replace(/\D/g,"").slice(0,6);
+});
+
+document.getElementById("createSession").addEventListener("click",async()=>{
+  message.textContent="Creando sesión…";
+  try{
+    const response=await fetch("/api/sessions",{method:"POST"});
+    const data=await response.json();
+    if(!response.ok||!data.ok)throw new Error(data.error||"No se pudo crear la sesión.");
+    location.href=`/instructor.html?code=${encodeURIComponent(data.code)}`;
+  }catch(error){
+    message.className="error";
+    message.textContent=error.message;
+  }
+});
+
+document.getElementById("joinMonitor").addEventListener("click",()=>{
+  const code=codeInput.value.trim();
+  if(!/^\d{6}$/.test(code)){
+    message.className="error";
+    message.textContent="Introduce un código de seis dígitos.";
+    return;
+  }
+  location.href=`/monitor.html?code=${encodeURIComponent(code)}`;
+});
+</script>
+</body>
+</html>

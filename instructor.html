@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Instructor | NeoMonitor Pro</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<main class="shell">
+  <header class="topbar">
+    <div>
+      <div class="brand">Panel del instructor</div>
+      <div class="subtitle">NeoMonitor Pro 3.0</div>
+    </div>
+    <div class="status" id="presence">Conectando…</div>
+  </header>
+
+  <section class="grid">
+    <article class="panel full">
+      <h2>Código de sesión</h2>
+      <div class="code" id="code"></div>
+    </article>
+
+    <article class="panel full">
+      <h2>Conectar el segundo dispositivo</h2>
+      <div class="qr-layout">
+        <div class="qr-box"><img id="qrImage" alt="Código QR del monitor"></div>
+        <div class="help">
+          Escanea el QR desde el segundo dispositivo. Se abrirá directamente el monitor de esta sesión.
+          <div class="actions" style="margin-top:14px">
+            <button class="btn" id="copyLink">Copiar enlace</button>
+            <a class="btn cyan" id="openMonitor" target="_blank" rel="noopener">Abrir monitor</a>
+          </div>
+          <div id="linkStatus" style="margin-top:12px"></div>
+        </div>
+      </div>
+    </article>
+
+    <article class="panel">
+      <h2>Frecuencia cardíaca</h2>
+      <div class="control-number hr"><span id="hrValue">120</span></div>
+      <input class="slider" type="range" id="hr" min="0" max="240" value="120">
+      <div class="quick">
+        <button class="btn" data-hr="-10">−10</button>
+        <button class="btn" data-hr="-5">−5</button>
+        <button class="btn" data-hr="5">+5</button>
+        <button class="btn" data-hr="10">+10</button>
+      </div>
+    </article>
+
+    <article class="panel">
+      <h2>SpO₂</h2>
+      <div class="control-number spo2"><span id="spo2Value">95</span>%</div>
+      <input class="slider" type="range" id="spo2" min="0" max="100" value="95">
+      <div class="quick">
+        <button class="btn" data-spo2="-5">−5</button>
+        <button class="btn" data-spo2="-1">−1</button>
+        <button class="btn" data-spo2="1">+1</button>
+        <button class="btn" data-spo2="5">+5</button>
+      </div>
+    </article>
+
+    <article class="panel full">
+      <h2>Cronómetro</h2>
+      <div class="timer" id="timer">00:00.0</div>
+      <div class="actions" style="margin-top:14px">
+        <button class="btn primary" data-timer="start">Iniciar</button>
+        <button class="btn" data-timer="pause">Pausar</button>
+        <button class="btn danger" data-timer="reset">Reiniciar</button>
+      </div>
+    </article>
+  </section>
+</main>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const params=new URLSearchParams(location.search);
+const code=params.get("code")||"";
+const socket=io();
+const hrInput=document.getElementById("hr");
+const spo2Input=document.getElementById("spo2");
+let state=null;
+let monitorUrl="";
+
+document.getElementById("code").textContent=code;
+
+function formatTimer(ms){
+  const tenths=Math.floor(ms/100)%10;
+  const totalSeconds=Math.floor(ms/1000);
+  const minutes=Math.floor(totalSeconds/60);
+  const seconds=totalSeconds%60;
+  return `${String(minutes).padStart(2,"0")}:${String(seconds).padStart(2,"0")}.${tenths}`;
+}
+
+function currentElapsed(){
+  if(!state)return 0;
+  const timer=state.timer;
+  return timer.elapsedMs+(timer.running&&timer.startedAt?Date.now()-timer.startedAt:0);
+}
+
+function render(next){
+  state=next;
+  hrInput.value=state.hr;
+  spo2Input.value=state.spo2;
+  document.getElementById("hrValue").textContent=state.hr;
+  document.getElementById("spo2Value").textContent=state.spo2;
+}
+
+function sendVitals(){
+  socket.emit("set-vitals",{
+    code,
+    hr:Number(hrInput.value),
+    spo2:Number(spo2Input.value)
+  });
+}
+
+hrInput.addEventListener("input",()=>{
+  document.getElementById("hrValue").textContent=hrInput.value;
+  sendVitals();
+});
+spo2Input.addEventListener("input",()=>{
+  document.getElementById("spo2Value").textContent=spo2Input.value;
+  sendVitals();
+});
+
+document.querySelectorAll("[data-hr]").forEach(button=>{
+  button.addEventListener("click",()=>{
+    hrInput.value=Math.max(0,Math.min(240,Number(hrInput.value)+Number(button.dataset.hr)));
+    document.getElementById("hrValue").textContent=hrInput.value;
+    sendVitals();
+  });
+});
+
+document.querySelectorAll("[data-spo2]").forEach(button=>{
+  button.addEventListener("click",()=>{
+    spo2Input.value=Math.max(0,Math.min(100,Number(spo2Input.value)+Number(button.dataset.spo2)));
+    document.getElementById("spo2Value").textContent=spo2Input.value;
+    sendVitals();
+  });
+});
+
+document.querySelectorAll("[data-timer]").forEach(button=>{
+  button.addEventListener("click",()=>{
+    socket.emit("timer-command",{code,command:button.dataset.timer});
+  });
+});
+
+socket.emit("join-session",{code,role:"instructor"},response=>{
+  if(!response.ok){
+    alert(response.error);
+    location.href="/";
+    return;
+  }
+  render(response.state);
+});
+
+socket.on("state-update",render);
+socket.on("presence",({connected})=>{
+  document.getElementById("presence").textContent=`Dispositivos conectados: ${connected}`;
+});
+
+async function prepareQr(){
+  try{
+    const response=await fetch(`/api/sessions/${encodeURIComponent(code)}/link`);
+    const data=await response.json();
+    if(!response.ok||!data.ok)throw new Error(data.error||"No se obtuvo el enlace.");
+    monitorUrl=data.url;
+    document.getElementById("qrImage").src=`/api/sessions/${encodeURIComponent(code)}/qr?t=${Date.now()}`;
+    document.getElementById("openMonitor").href=monitorUrl;
+    document.getElementById("linkStatus").textContent=monitorUrl;
+  }catch(error){
+    document.getElementById("linkStatus").className="error";
+    document.getElementById("linkStatus").textContent=error.message;
+  }
+}
+prepareQr();
+
+document.getElementById("copyLink").addEventListener("click",async()=>{
+  try{
+    await navigator.clipboard.writeText(monitorUrl);
+    document.getElementById("linkStatus").textContent="Enlace copiado.";
+  }catch{
+    document.getElementById("linkStatus").textContent=monitorUrl;
+  }
+});
+
+setInterval(()=>{
+  document.getElementById("timer").textContent=formatTimer(currentElapsed());
+},100);
+</script>
+</body>
+</html>

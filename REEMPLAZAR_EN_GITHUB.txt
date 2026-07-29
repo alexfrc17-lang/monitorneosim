@@ -1,0 +1,19 @@
+IMPORTANTE
+
+No añada esta versión encima de archivos incompletos sin revisar.
+
+En GitHub deben quedar en la raíz:
+
+server.js
+package.json
+render.yaml
+Dockerfile
+README.md
+public/
+  index.html
+  instructor.html
+  monitor.html
+  styles.css
+
+Esta versión NO utiliza la carpeta vendor.
+Puede eliminar completamente la carpeta vendor anterior.
